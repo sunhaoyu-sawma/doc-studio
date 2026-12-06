@@ -1,6 +1,6 @@
-const SHELL_CACHE = 'doc-studio-shell-v2.0.18';
-const ASSET_CACHE = 'doc-studio-assets-v2.0.18';
-const SHELL = ['./','./index.html','./style.css','./app.js','./scan.js','./scan-worker.js',
+const SHELL_CACHE = 'doc-studio-shell-v2.1.7';
+const ASSET_CACHE = 'doc-studio-assets-v2.1.5';
+const SHELL = ['./','./index.html','./style.css','./workspace.css','./workspace.js','./app.js','./scan.js','./scan-worker.js',
   './conversion.js','./library.js','./editor-tools.js','./pdf-tools.js','./pdf-markup.js','./spreadsheet.js','./searchable-pdf.js','./pdf-images.js','./word-import.js','./camera.js','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
 const BASE = new URL(self.registration.scope);
 

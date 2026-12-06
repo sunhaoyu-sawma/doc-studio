@@ -3,7 +3,7 @@
 let scanWorker;
 let scanRequest = 0;
 const scanPending = new Map();
-function scanPixels(mode, pixels, filter) {
+function scanPixels(mode, pixels, options) {
   if (!scanWorker) {
     scanWorker = new Worker('./scan-worker.js');
     scanWorker.onmessage = ({data:{id,value,error}}) => {
@@ -22,7 +22,7 @@ function scanPixels(mode, pixels, filter) {
   return new Promise((resolve,reject) => {
     const id = ++scanRequest;
     scanPending.set(id,{resolve,reject});
-    scanWorker.postMessage({id,mode,pixels,filter},[pixels.data.buffer]);
+    scanWorker.postMessage({id,mode,pixels,options},[pixels.data.buffer]);
   });
 }
 
@@ -38,4 +38,14 @@ async function detectPaper(source) {
     x:x*(source.width-1)/Math.max(1,preview.width-1),
     y:y*(source.height-1)/Math.max(1,preview.height-1)
   }));
+}
+
+async function warp(source,points){
+  const context=source.getContext('2d');
+  const image=await scanPixels('warp',context.getImageData(0,0,source.width,source.height),points);
+  const output=document.createElement('canvas');
+  output.width=image.width;
+  output.height=image.height;
+  output.getContext('2d').putImageData(image,0,0);
+  return output;
 }

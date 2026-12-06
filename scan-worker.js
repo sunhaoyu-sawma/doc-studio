@@ -61,6 +61,13 @@ function detect({data,width,height}) {
 }
 
 function enhance({data,width,height}, filter) {
+  if(filter==='grayscale'){
+    for(let index=0;index<data.length;index+=4){
+      const gray=.299*data[index]+.587*data[index+1]+.114*data[index+2];
+      data[index]=data[index+1]=data[index+2]=gray;
+    }
+    return;
+  }
   // Sample local bright tones. Bilinear interpolation avoids visible tile boundaries.
   const size = 64, cols = Math.ceil(width/size), rows = Math.ceil(height/size);
   const background = new Float32Array(cols*rows);
@@ -99,13 +106,57 @@ function enhance({data,width,height}, filter) {
   }
 }
 
-self.onmessage = ({data: {id,mode,pixels,filter}}) => {
+// Map the output rectangle to the selected paper quadrilateral.
+function warpPixels(source,points) {
+  const [a,b,c,d]=points;
+  const distance=(first,second)=>Math.hypot(first.x-second.x,first.y-second.y);
+  const width=Math.min(3200,Math.round(Math.max(distance(a,b),distance(d,c))));
+  const height=Math.min(3200,Math.round(Math.max(distance(a,d),distance(b,c))));
+  if(width<20||height<20)throw Error('裁切区域太小');
+  const cross=(p,q,r)=>(q.x-p.x)*(r.y-q.y)-(q.y-p.y)*(r.x-q.x);
+  if(!points.every((point,index)=>cross(point,points[(index+1)%4],points[(index+2)%4])>0)) {
+    throw Error('角点顺序无效，请按左上、右上、右下、左下调整');
+  }
+  const dx1=b.x-c.x,dx2=d.x-c.x,dx3=a.x-b.x+c.x-d.x;
+  const dy1=b.y-c.y,dy2=d.y-c.y,dy3=a.y-b.y+c.y-d.y;
+  const determinant=dx1*dy2-dx2*dy1;
+  if(Math.abs(determinant)<1e-6)throw Error('裁切区域无效');
+  const g=(dx3*dy2-dx2*dy3)/determinant,k=(dx1*dy3-dx3*dy1)/determinant;
+  const ax=b.x-a.x+g*b.x,bx=d.x-a.x+k*d.x;
+  const ay=b.y-a.y+g*b.y,by=d.y-a.y+k*d.y;
+  const output=new Uint8ClampedArray(width*height*4);
+  const {data}=source;
+  for(let row=0;row<height;row++){
+    const y=row/(height-1);
+    for(let column=0;column<width;column++){
+      const x=column/(width-1),divisor=g*x+k*y+1;
+      const sx=Math.max(0,Math.min(source.width-1,(ax*x+bx*y+a.x)/divisor));
+      const sy=Math.max(0,Math.min(source.height-1,(ay*x+by*y+a.y)/divisor));
+      const left=Math.floor(sx),top=Math.floor(sy),fx=sx-left,fy=sy-top;
+      const right=Math.min(left+1,source.width-1),bottom=Math.min(top+1,source.height-1);
+      const p0=(top*source.width+left)*4,p1=(top*source.width+right)*4;
+      const p2=(bottom*source.width+left)*4,p3=(bottom*source.width+right)*4;
+      const index=(row*width+column)*4;
+      for(let channel=0;channel<3;channel++){
+        const upper=data[p0+channel]*(1-fx)+data[p1+channel]*fx;
+        const lower=data[p2+channel]*(1-fx)+data[p3+channel]*fx;
+        output[index+channel]=upper*(1-fy)+lower*fy;
+      }
+      output[index+3]=255;
+    }
+  }
+  return new ImageData(output,width,height);
+}
+
+self.onmessage = ({data: {id,mode,pixels,options}}) => {
   try {
     if (mode === 'detect') {
       self.postMessage({id,value:detect(pixels)});
     } else {
-      enhance(pixels,filter);
-      self.postMessage({id,value:pixels},[pixels.data.buffer]);
+      let value=pixels;
+      if(mode==='warp') value=warpPixels(pixels,options);
+      else enhance(pixels,options);
+      self.postMessage({id,value},[value.data.buffer]);
     }
   } catch (error) {
     self.postMessage({id,error:error.message});

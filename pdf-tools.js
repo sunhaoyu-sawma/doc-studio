@@ -130,11 +130,11 @@ bind('runPDFTool',task(()=>runConversion(async()=>{
 })));
 
 const themeChoice = $('themeChoice');
-try { themeChoice.value = localStorage.getItem('doc-studio-theme') || 'system'; } catch {}
+try { themeChoice.value = localStorage.getItem('doc-studio-theme') || 'dark'; } catch {}
 function applyTheme() {
   const dark=window.matchMedia('(prefers-color-scheme: dark)').matches;
   document.documentElement.dataset.theme=themeChoice.value==='system' ? (dark?'dark':'light') : themeChoice.value;
-  document.querySelector('meta[name="theme-color"]').content=document.documentElement.dataset.theme==='dark'?'#16181c':'#f5f5f2';
+  document.querySelector('meta[name="theme-color"]').content=document.documentElement.dataset.theme==='dark'?'#0b0f14':'#f2f5f7';
   try { localStorage.setItem('doc-studio-theme',themeChoice.value); } catch {}
 }
 themeChoice.onchange = applyTheme;

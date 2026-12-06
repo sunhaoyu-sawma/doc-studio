@@ -3,6 +3,24 @@
 const draftKey = 'editor-draft';
 let draftTimer;
 let draftQueue = Promise.resolve();
+let pendingDraft;
+const fallbackDraftKey='doc-studio-draft-recovery';
+
+function emergencyDraft(){
+  try{
+    const record=JSON.parse(localStorage.getItem(fallbackDraftKey) || 'null');
+    return record?.type==='draft' ? record : null;
+  }catch{return null;}
+}
+
+window.addEventListener('pagehide',()=>{
+  if(!pendingDraft)return;
+  try{
+    const data=JSON.stringify(pendingDraft);
+    if(data.length<2_000_000) localStorage.setItem(fallbackDraftKey,data);
+  }catch{}
+});
+
 
 function queueDraft() {
   if (!$('edit').hidden) {
@@ -10,10 +28,17 @@ function queueDraft() {
       id: draftKey, type: 'draft', docId, title: $('docTitle').value,
       html: editor.innerHTML, margin:editor.dataset.margin, paper: editor.dataset.pageSize, time: Date.now()
     };
+    pendingDraft=snapshot;
+    $('draftStatus').textContent='正在保存草稿';
     clearTimeout(draftTimer);
     draftTimer = setTimeout(()=>{
       draftQueue = draftQueue.catch(()=>{}).then(()=>putFile(snapshot));
       draftQueue.then(()=>{
+        if(pendingDraft!==snapshot)return;
+        pendingDraft=null;
+        try{
+          if((emergencyDraft()?.time||0)<=snapshot.time) localStorage.removeItem(fallbackDraftKey);
+        }catch{}
         $('draftStatus').textContent = '草稿已保存';
         $('restoreDraft').hidden = false;
       },()=>{$('draftStatus').textContent = '草稿保存失败';});
@@ -24,7 +49,9 @@ function queueDraft() {
 editor.addEventListener('input',queueDraft);
 $('docTitle').addEventListener('input',queueDraft);
 bind('restoreDraft',task(async()=>{
-  const draft = await tx('readonly',store=>store.get(draftKey));
+  const stored=await tx('readonly',store=>store.get(draftKey));
+  const fallback=emergencyDraft();
+  const draft=(fallback?.time||0)>(stored?.time||0)?fallback:stored;
   if (!draft) return;
   newEditor(draft.title,[]);
   docId = draft.docId;
@@ -35,7 +62,7 @@ bind('restoreDraft',task(async()=>{
   status('已恢复最近编辑草稿');
 }));
 tx('readonly',store=>store.get(draftKey)).then(draft=>{
-  $('restoreDraft').hidden = !draft;
+  $('restoreDraft').hidden = !draft && !emergencyDraft();
 }).catch(console.warn);
 
 function byteLabel(bytes) {
@@ -54,16 +81,30 @@ async function updateStorage(files) {
   select.value = folders.includes(previous) ? previous : '';
 }
 
-async function editFileInfo(file) {
-  const title = prompt('文件名称',file.title)?.trim();
-  if (!title) return;
-  const folder = prompt('文件夹名称（可留空）',file.folder || '');
-  if (folder === null) return;
-  const changes = {...file,title,folder:folder.trim(),time:Date.now()};
-  await putFile(changes);
-  if (file.id === docId) $('docTitle').value = title;
-  await refreshFiles();
+let fileBeingRenamed;
+function editFileInfo(file) {
+  fileBeingRenamed=file.id;
+  $('renameFileTitle').value=file.title;
+  $('renameFileFolder').value=file.folder || '';
+  $('renameFileDialog').showModal();
+  $('renameFileTitle').select();
 }
+bind('renameFileCancel',()=>$('renameFileDialog').close());
+$('renameFileForm').onsubmit=event=>{
+  event.preventDefault();
+  task(async()=>{
+    const title=$('renameFileTitle').value.trim();
+    if(!title)throw Error('请输入文件名称');
+    const record=await tx('readonly',store=>store.get(fileBeingRenamed));
+    if(!record || record.deleted)throw Error('文件已移至最近删除');
+    const folder=$('renameFileFolder').value.trim();
+    await putFile({...record,title,folder,time:Date.now()});
+    if(record.id===docId)$('docTitle').value=title;
+    $('renameFileDialog').close();
+    await refreshFiles();
+    status('文件信息已保存');
+  })();
+};
 
 function blobAsDataUrl(blob) {
   return new Promise((resolve,reject)=>{
@@ -143,7 +184,7 @@ $('backupInput').onchange = task(async event=>{
     const blob = await (await fetch(record.blob)).blob();
     records.push({
       id:crypto.randomUUID(),type:record.type,title:record.title,folder:String(record.folder || ''),
-      html:cleanEditorHtml(record.html || ''),blob,time:Number(record.time) || Date.now(),
+      html:cleanEditorHtml(record.html || ''),blob,thumb:/^data:image\/jpeg;base64,[a-z0-9+/=]+$/i.test(record.thumb || '')?record.thumb:undefined,time:Number(record.time) || Date.now(),
       created:Number(record.created) || Number(record.time) || Date.now(),
       pages:Number(record.pages) || undefined,paper:papers(record.paper),
       margin:['720','1134','1440'].includes(record.margin)?record.margin:undefined
