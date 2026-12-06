@@ -304,3 +304,46 @@ tx('readonly',store=>store.get(scanDraftId)).then(saved=>{
     return render();
   }
 }).catch(console.warn);
+
+
+function showPhotoResult(file,saved){
+  $('photoResultTitle').textContent=file.type==='PDF'?'照片已转为 PDF':'照片已转为可编辑 Word';
+  $('photoResultDetails').textContent=saved?'已保存到「我的文件」。可分享或存储到系统文件。':'可分享或存储到系统文件。本地文件库保存失败。';
+  $('photoResultShare').onclick=()=>shareOrDownload(file);
+  $('photoResultEdit').textContent=file.type==='DOCX'?'继续编辑':'完成';
+  $('photoResult').showModal();
+}
+bind('photoResultEdit',()=>$('photoResult').close());
+
+for(const [format,input,buttons] of [
+  ['PDF','photoPDFInput',['imageTool','toolPhotoPDF']],
+  ['DOCX','photoWordInput',['ocrTool','toolPhotoWord']]
+]){
+  for(const button of buttons)bind(button,()=>$(input).click());
+  $(input).onchange=event=>{
+    const files=[...event.target.files];
+    event.target.value='';
+    if(!files.length)return;
+    task(()=>runConversion(async()=>{
+      const inputs=[];
+      for(const [index,file] of files.entries()){
+        checkConversion();
+        status(`正在读取照片 ${index+1}/${files.length}`,index/files.length);
+        const original=await fromFile(file);
+        inputs.push({original,src:original,filter:'original'});
+      }
+      checkConversion();
+      if(format==='PDF'){
+        await makePDF(inputs,true);
+      }else{
+        await recognizePhotos(inputs);
+        const blob=await wordBlob();
+        checkConversion();
+        let file={type:'DOCX',blob,title:$('docTitle').value};
+        let saved=true;
+        try{file=await saveEditor(blob)}catch{saved=false;}
+        showPhotoResult(file,saved);
+      }
+    }))();
+  };
+}
