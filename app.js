@@ -13,20 +13,8 @@ async function addFiles(files){if(!files.length)return;show('scan');status('正�
   let n = 0, detected = 0, unreadable = 0;
   for (const f of files) {
     try {
-      const original = await fromFile(f);
-      const page = {original,src:original,filter:'original'};
-      const source = await processed(page);
-      try {
-        const corners = await detectPaper(source);
-        if (corners) {
-          page.src = dataURL(await warp(source,corners));
-          detected++;
-        }
-      } catch (error) {
-        console.warn('Automatic crop skipped',error);
-      } finally {
-        source.width=source.height=1;
-      }
+      const page=await prepareScanPhoto(f);
+      if(page.cropped)detected++;
       if (replace >= 0 && n === 0 && pages[replace]) pages[replace] = page;
       else pages.push(page);
       n++;
@@ -76,11 +64,11 @@ $('cameraInput').addEventListener('cancel',()=>retakeIndex=-1);
 $$('[data-filter]').forEach(b=>b.onclick=()=>{if(current<0)return;pages[current].filter=b.dataset.filter;saveScanDraft().catch(fail);render().catch(fail)});bind('rotate',task(async()=>{if(current<0)return;let p=pages[current],i=await loadImg(p.src),c=document.createElement('canvas');c.width=i.naturalHeight;c.height=i.naturalWidth;let x=c.getContext('2d');x.translate(c.width,0);x.rotate(Math.PI/2);x.drawImage(i,0,0);p.src=dataURL(c);cropPoints=null;await saveScanDraft();await render()}));bind('crop',()=>{if(current<0)return;let w=canvas.width,h=canvas.height;cropPoints=[{x:w*.05,y:h*.05},{x:w*.95,y:h*.05},{x:w*.95,y:h*.95},{x:w*.05,y:h*.95}];render().catch(fail)});bind('applyCrop',task(async()=>{if(!cropPoints||current<0)return;let p=pages[current],c=await processed({...p,filter:'original'});const points=cropPoints.map(point=>({...point}));try{p.src=dataURL(await warp(c,points));}finally{c.width=c.height=1;}cropPoints=null;await saveScanDraft();await render();status('透视矫正已完成')}));bind('resetImage',()=>{if(current<0)return;Object.assign(pages[current],{src:pages[current].original,filter:'original'});cropPoints=null;saveScanDraft().catch(fail);render().catch(fail)});bind('removePage',()=>{if(current<0)return;pages.splice(current,1);current=Math.min(current,pages.length-1);cropPoints=null;saveScanDraft().catch(fail);render().catch(fail)});
 // Local image PDF writer (JPEG XObjects, A4 pages; no network required).
 function jpegBytes(c){return Uint8Array.from(atob(c.toDataURL('image/jpeg',.92).split(',')[1]),s=>s.charCodeAt(0))}function concat(chunks){let len=chunks.reduce((n,a)=>n+a.length,0),b=new Uint8Array(len),p=0;for(const a of chunks){b.set(a,p);p+=a.length}return b}
-async function makePDF(inputs=pages.map(page=>({...page})),quick=false){if(!inputs.length)throw Error('请先添加照片');const chunks=[],offsets=[0];let thumb;let size=0;function add(x){let a=typeof x==='string'?enc.encode(x):x;chunks.push(a);size+=a.length}function obj(n,head,bytes){offsets[n]=size;add(`${n} 0 obj\n${head}`);if(bytes){add('\nstream\n');add(bytes);add('\nendstream')}add('\nendobj\n')}add('%PDF-1.4\n');obj(1,'<< /Type /Catalog /Pages 2 0 R >>');obj(2,`<< /Type /Pages /Count ${inputs.length} /Kids [${inputs.map((_,i)=>`${3+i*3} 0 R`).join(' ')}] >>`);for(let i=0;i<inputs.length;i++){checkConversion();status(`生成 PDF ${i+1}/${inputs.length}`,i/inputs.length);let c=await processed(inputs[i]),j=jpegBytes(c),n=3+i*3,W=c.width>c.height?842:595,H=c.width>c.height?595:842,s=Math.min((W-20)/c.width,(H-20)/c.height),w=c.width*s,h=c.height*s;if(i===0)thumb=previewThumbnail(c);const pixelWidth=c.width,pixelHeight=c.height;c.width=c.height=1;obj(n,`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /XObject << /Im0 ${n+1} 0 R >> >> /Contents ${n+2} 0 R >>`);obj(n+1,`<< /Type /XObject /Subtype /Image /Width ${pixelWidth} /Height ${pixelHeight} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${j.length} >>`,j);let stream=enc.encode(`q ${w.toFixed(3)} 0 0 ${h.toFixed(3)} ${((W-w)/2).toFixed(3)} ${((H-h)/2).toFixed(3)} cm /Im0 Do Q`);obj(n+2,`<< /Length ${stream.length} >>`,stream)}let xref=size;add(`xref\n0 ${offsets.length}\n0000000000 65535 f \n`);for(let i=1;i<offsets.length;i++)add(`${String(offsets[i]).padStart(10,'0')} 00000 n \n`);add(`trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);let blob=new Blob(chunks,{type:'application/pdf'}),title='扫描_'+new Date().toISOString().slice(0,10);const file={id:crypto.randomUUID(),type:'PDF',title,blob,time:Date.now(),created:Date.now(),pages:inputs.length,thumb};
+async function makePDF(inputs=pages.map(page=>({...page})),quick=false){if(!inputs.length)throw Error('请先添加照片');const chunks=[],offsets=[0];let thumb,preview;let size=0;function add(x){let a=typeof x==='string'?enc.encode(x):x;chunks.push(a);size+=a.length}function obj(n,head,bytes){offsets[n]=size;add(`${n} 0 obj\n${head}`);if(bytes){add('\nstream\n');add(bytes);add('\nendstream')}add('\nendobj\n')}add('%PDF-1.4\n');obj(1,'<< /Type /Catalog /Pages 2 0 R >>');obj(2,`<< /Type /Pages /Count ${inputs.length} /Kids [${inputs.map((_,i)=>`${3+i*3} 0 R`).join(' ')}] >>`);for(let i=0;i<inputs.length;i++){checkConversion();status(`生成 PDF ${i+1}/${inputs.length}`,i/inputs.length);let c=await processed(inputs[i]),j=jpegBytes(c),n=3+i*3,W=c.width>c.height?842:595,H=c.width>c.height?595:842,s=Math.min((W-20)/c.width,(H-20)/c.height),w=c.width*s,h=c.height*s;if(i===0){thumb=previewThumbnail(c);if(quick)preview=previewThumbnail(c,960);}const pixelWidth=c.width,pixelHeight=c.height;c.width=c.height=1;obj(n,`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${W} ${H}] /Resources << /XObject << /Im0 ${n+1} 0 R >> >> /Contents ${n+2} 0 R >>`);obj(n+1,`<< /Type /XObject /Subtype /Image /Width ${pixelWidth} /Height ${pixelHeight} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${j.length} >>`,j);let stream=enc.encode(`q ${w.toFixed(3)} 0 0 ${h.toFixed(3)} ${((W-w)/2).toFixed(3)} ${((H-h)/2).toFixed(3)} cm /Im0 Do Q`);obj(n+2,`<< /Length ${stream.length} >>`,stream)}let xref=size;add(`xref\n0 ${offsets.length}\n0000000000 65535 f \n`);for(let i=1;i<offsets.length;i++)add(`${String(offsets[i]).padStart(10,'0')} 00000 n \n`);add(`trailer\n<< /Size ${offsets.length} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);let blob=new Blob(chunks,{type:'application/pdf'}),title='扫描_'+new Date().toISOString().slice(0,10);const file={id:crypto.randomUUID(),type:'PDF',title,blob,time:Date.now(),created:Date.now(),pages:inputs.length,thumb};
 if(!quick)download(blob,name(title,'pdf'));
 let saved=true;
 try{await putFile(file)}catch{saved=false;}
-if(quick){await refreshFiles();showPhotoResult(file,saved);}
+if(quick){await refreshFiles();showPhotoResult(file,saved,{inputs,preview});}
 else status(saved?'扫描 PDF 已导出并保存（图片型）':'PDF 已导出，但本地保存失败',1);}bind('makePDF',task(()=>makePDF()));
 const vendor=new URL('./vendor/',document.baseURI).href;function script(src){return new Promise((resolve,reject)=>{let s=document.createElement('script');s.src=src;s.onload=resolve;s.onerror=()=>{s.remove();reject(Error('组件下载失败，请检查网络后重试'))};document.head.append(s)})}async function getWorker(){
   const language=$('lang').value;

@@ -226,9 +226,9 @@ for(const [eventName,handler] of Object.entries({
 }
 bind('zoomReset',()=>{zoom=1;canvas.style.removeProperty('--scan-zoom');});
 
-function previewThumbnail(source){
+function previewThumbnail(source,maxSize=128){
   const thumb=document.createElement('canvas');
-  const scale=Math.min(1,128/Math.max(source.width,source.height));
+  const scale=Math.min(1,maxSize/Math.max(source.width,source.height));
   thumb.width=Math.max(1,Math.round(source.width*scale));
   thumb.height=Math.max(1,Math.round(source.height*scale));
   thumb.getContext('2d').drawImage(source,0,0,thumb.width,thumb.height);
@@ -306,9 +306,46 @@ tx('readonly',store=>store.get(scanDraftId)).then(saved=>{
 }).catch(console.warn);
 
 
-function showPhotoResult(file,saved){
+async function prepareScanPhoto(file,filter='original'){
+  const original=await fromFile(file);
+  const page={original,src:original,filter,cropped:false};
+  const source=await processed({...page,filter:'original'});
+  try{
+    const corners=await detectPaper(source);
+    if(corners){
+      const corrected=await warp(source,corners);
+      try{page.src=dataURL(corrected);page.cropped=true;}
+      finally{corrected.width=corrected.height=1;}
+    }
+  }catch(error){console.warn('Automatic crop skipped',error);}
+  finally{source.width=source.height=1;}
+  return page;
+}
+
+function showPhotoResult(file,saved,scan){
   $('photoResultTitle').textContent=file.type==='PDF'?'照片已转为 PDF':'照片已转为可编辑 Word';
   $('photoResultDetails').textContent=saved?'已保存到「我的文件」。可分享或存储到系统文件。':'可分享或存储到系统文件。本地文件库保存失败。';
+  const preview=$('photoResultPreview');
+  preview.hidden=!scan;
+  if(scan)preview.src=scan.preview;
+  else preview.removeAttribute('src');
+  const adjust=$('photoResultAdjust');
+  adjust.hidden=!scan;
+  if(scan){
+    const cropped=scan.inputs.filter(page=>page.cropped).length;
+    $('photoResultDetails').textContent=`已增强 ${scan.inputs.length} 页，自动裁切 ${cropped} 页。`+
+      (cropped<scan.inputs.length?'未识别边缘的页面保留原尺寸，可手动裁切。':'下方为首页预览。')+
+      (saved?' 已保存到「我的文件」。':' 本地保存失败，请分享或存储。');
+    adjust.onclick=task(async()=>{
+      $('photoResult').close();
+      current=pages.length;
+      pages.push(...scan.inputs);
+      cropPoints=null;
+      show('scan');
+      await saveScanDraft();
+      await render();
+    });
+  }
   $('photoResultShare').onclick=()=>shareOrDownload(file);
   $('photoResultEdit').textContent=file.type==='DOCX'?'继续编辑':'完成';
   $('photoResult').showModal();
@@ -328,9 +365,8 @@ for(const [format,input,buttons] of [
       const inputs=[];
       for(const [index,file] of files.entries()){
         checkConversion();
-        status(`正在读取照片 ${index+1}/${files.length}`,index/files.length);
-        const original=await fromFile(file);
-        inputs.push({original,src:original,filter:'original'});
+        status(`正在校正照片 ${index+1}/${files.length}`,index/files.length);
+        inputs.push(await prepareScanPhoto(file,'color'));
       }
       checkConversion();
       if(format==='PDF'){

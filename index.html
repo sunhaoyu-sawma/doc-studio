@@ -71,7 +71,7 @@
 <div class="actions"><button type="button" class="secondary" id="renameFileCancel">取消</button><button class="primary" type="submit">保存</button></div>
 </form></dialog><input type="file" id="photoPDFInput" accept="image/*" multiple hidden>
 <input type="file" id="photoWordInput" accept="image/*" multiple hidden>
-<dialog id="photoResult"><h2 id="photoResultTitle"></h2><p id="photoResultDetails"></p><div class="actions">
+<dialog id="photoResult"><h2 id="photoResultTitle"></h2><p id="photoResultDetails"></p><img id="photoResultPreview" alt="扫描 PDF 首页预览" hidden><div class="actions">
 <button type="button" id="photoResultShare" class="primary">分享或存储文件</button>
-<button type="button" id="photoResultEdit" class="secondary">完成</button></div></dialog>
+<button type="button" id="photoResultAdjust" class="secondary" hidden>调整裁切与原色</button><button type="button" id="photoResultEdit" class="secondary">完成</button></div></dialog>
 <dialog id="filePreview"><h2 id="previewTitle"></h2><img id="previewCover" alt="PDF 首页预览" hidden><div class="actions"><a id="previewDownload" class="secondary">保存 PDF</a><button id="closeFilePreview" class="secondary">关闭</button></div></dialog><script src="./workspace.js" defer></script></body></html>

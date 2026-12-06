@@ -144,3 +144,7 @@ dialog {background:var(--surface);color:var(--text);border-color:var(--edge)}
 #renameFileForm {gap:14px}
 #renameFileForm input {min-width:0;background:var(--raised);color:var(--text);border:1px solid var(--edge);border-radius:12px;padding:11px 12px}
 #renameFileForm .actions {justify-content:flex-end}
+
+#photoResult {max-width:min(92vw,620px);max-height:88dvh;overflow:auto}
+#photoResultPreview {display:block;max-width:100%;height:auto;max-height:49dvh;object-fit:contain;margin:0 auto 16px}
+#photoResult .actions {flex-wrap:wrap}
