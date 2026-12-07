@@ -148,3 +148,8 @@ dialog {background:var(--surface);color:var(--text);border-color:var(--edge)}
 #photoResult {max-width:min(92vw,620px);max-height:88dvh;overflow:auto}
 #photoResultPreview {display:block;max-width:100%;height:auto;max-height:49dvh;object-fit:contain;margin:0 auto 16px}
 #photoResult .actions {flex-wrap:wrap}
+#cornerReview{width:min(94vw,620px);max-height:90dvh;overflow:auto}
+#cornerCanvas{display:block;margin:0 auto 14px;max-width:100%;max-height:54dvh;width:auto;height:auto;touch-action:none}
+#cornerReview .actions{flex-wrap:wrap}
+#cornerError{color:#fca5a5}
+.hero #imageTool{order:-1}

@@ -21,6 +21,7 @@ function detect({data,width,height}) {
     const score = (leftSum * count - sum * left) ** 2 / (left * (count-left));
     if (score > best) { best = score; cutoff = i; }
   }
+  const shades=luminance.slice();
   const queue = new Int32Array(count);
   let winner = null;
   for (let i = 0; i < count; i++) {
@@ -55,9 +56,30 @@ function detect({data,width,height}) {
       return sum + a.x*b.y - b.x*a.y;
     },0)/2;
     if (area < count*.17 || area > count*.93 || tail/area < .66 || tail/area > 1.16) continue;
+    if (!credibleEdges(corners,shades,width,height)) continue;
     if (!winner || tail > winner.size) winner = {size: tail, corners};
   }
   return winner?.corners ?? null;
+}
+
+// Check that each candidate side follows a real paper/background transition.
+function credibleEdges(corners,shades,width,height){
+  const at=(x,y)=>shades[Math.round(y)*width+Math.round(x)];
+  return corners.every((a,index)=>{
+    const b=corners[(index+1)%4];
+    const length=Math.hypot(b.x-a.x,b.y-a.y);
+    if(length<25)return false;
+    const nx=(a.y-b.y)/length,ny=(b.x-a.x)/length;
+    let supported=0;
+    for(let sample=1;sample<=12;sample++){
+      const t=sample/13,x=a.x+t*(b.x-a.x),y=a.y+t*(b.y-a.y);
+      if(x<6 || y<6 || x>width-7 || y>height-7)continue;
+      const inner=(at(x+3*nx,y+3*ny)+at(x+5*nx,y+5*ny))/2;
+      const outer=(at(x-3*nx,y-3*ny)+at(x-5*nx,y-5*ny))/2;
+      if(inner-outer>=17)supported++;
+    }
+    return supported>=8;
+  });
 }
 
 function enhance({data,width,height}, filter) {

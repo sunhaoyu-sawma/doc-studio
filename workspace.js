@@ -98,7 +98,7 @@ bind('closeFilePreview',()=>$('filePreview').close());
 async function shareOrDownload(file){
   const filename=name(file.title,file.type.toLowerCase());
   const payload={files:[new File([file.blob],filename,{type:file.blob.type})]};
-  if(matchMedia('(pointer: coarse)').matches && navigator.canShare?.(payload)){
+  if(navigator.canShare?.(payload)){
     try{await navigator.share(payload);return;}
     catch(error){if(error.name==='AbortError')return;}
   }
@@ -332,10 +332,8 @@ function showPhotoResult(file,saved,scan){
   const adjust=$('photoResultAdjust');
   adjust.hidden=!scan;
   if(scan){
-    const cropped=scan.inputs.filter(page=>page.cropped).length;
-    $('photoResultDetails').textContent=`已增强 ${scan.inputs.length} 页，自动裁切 ${cropped} 页。`+
-      (cropped<scan.inputs.length?'未识别边缘的页面保留原尺寸，可手动裁切。':'下方为首页预览。')+
-      (saved?' 已保存到「我的文件」。':' 本地保存失败，请分享或存储。');
+    $('photoResultDetails').textContent=`共 ${scan.inputs.length} 页 · 首页预览`+
+      (saved?' · 已存入我的文件':' · 请分享或保存副本');
     adjust.onclick=task(async()=>{
       $('photoResult').close();
       current=pages.length;
@@ -346,8 +344,15 @@ function showPhotoResult(file,saved,scan){
       await render();
     });
   }
-  $('photoResultShare').onclick=()=>shareOrDownload(file);
-  $('photoResultEdit').textContent=file.type==='DOCX'?'继续编辑':'完成';
+  const button=$('photoResultShare');
+  const filename=name(file.title,file.type.toLowerCase());
+  const shareFile=new File([file.blob],filename,{type:file.blob.type});
+  button.hidden=!navigator.canShare?.({files:[shareFile]});
+  $('photoResultSave').className=button.hidden?'primary':'secondary';
+  button.onclick=()=>shareOrDownload(file);
+  $('photoResultSave').textContent=file.type==='PDF'?'保存 PDF':'保存 Word';
+  $('photoResultSave').onclick=()=>download(file.blob,name(file.title,file.type.toLowerCase()));
+  $('photoResultEdit').textContent=file.type==='DOCX'?'继续编辑':'关闭';
   $('photoResult').showModal();
 }
 bind('photoResultEdit',()=>$('photoResult').close());
@@ -370,6 +375,11 @@ for(const [format,input,buttons] of [
       }
       checkConversion();
       if(format==='PDF'){
+        const uncertain=inputs.filter(page=>!page.cropped);
+        if(uncertain.length){
+          await confirmPhotoCorners(uncertain,inputs);
+          checkConversion();
+        }
         await makePDF(inputs,true);
       }else{
         await recognizePhotos(inputs);
@@ -382,4 +392,75 @@ for(const [format,input,buttons] of [
       }
     }))();
   };
+}
+
+async function confirmPhotoCorners(uncertain,all){
+  const modal=$('cornerReview'), surface=$('cornerCanvas'), context=surface.getContext('2d');
+  const signal=conversion.signal;
+  async function review(page){
+    const source=await processed({...page,filter:'original'});
+    const photo=rotatedCanvas(source,0,820);
+    source.width=source.height=1;
+    try{
+      surface.width=photo.width;surface.height=photo.height;
+      const w=surface.width,h=surface.height;
+      const points=[{x:w*.06,y:h*.06},{x:w*.94,y:h*.06},{x:w*.94,y:h*.94},{x:w*.06,y:h*.94}];
+      function draw(){
+        context.drawImage(photo,0,0);
+        context.strokeStyle='#42e6b0';context.fillStyle='#42e6b0';context.lineWidth=3;
+        context.beginPath();
+        points.forEach((point,index)=>index?context.lineTo(point.x,point.y):context.moveTo(point.x,point.y));
+        context.closePath();context.stroke();
+        for(const point of points){
+          context.beginPath();context.arc(point.x,point.y,Math.max(8,w*.02),0,Math.PI*2);context.fill();
+        }
+      }
+      let corner=-1;
+      function position(event){
+        const bounds=surface.getBoundingClientRect();
+        return {x:Math.max(0,Math.min(w-1,(event.clientX-bounds.left)*w/bounds.width)),
+          y:Math.max(0,Math.min(h-1,(event.clientY-bounds.top)*h/bounds.height))};
+      }
+      surface.onpointerdown=event=>{
+        const point=position(event);
+        const distances=points.map(p=>Math.hypot(p.x-point.x,p.y-point.y));
+        if(Math.min(...distances)>w*.11)return;
+        corner=distances.indexOf(Math.min(...distances));
+        surface.setPointerCapture(event.pointerId);
+      };
+      surface.onpointermove=event=>{if(corner>=0){points[corner]=position(event);draw();}};
+      surface.onpointerup=surface.onpointercancel=()=>{corner=-1;};
+      $('cornerTitle').textContent=`确认第 ${all.indexOf(page)+1}/${all.length} 页纸边`;
+      $('cornerError').textContent='';
+      draw();
+      checkConversion();
+      modal.showModal();
+      await new Promise((resolve,reject)=>{
+        const cancel=()=>{signal.removeEventListener('abort',cancel);modal.close();reject(new DOMException('已取消','AbortError'));};
+        signal.addEventListener('abort',cancel,{once:true});
+        modal.oncancel=event=>{event.preventDefault();cancel();};
+        $('cornerCancel').onclick=cancel;
+        const done=()=>{signal.removeEventListener('abort',cancel);modal.close();resolve();};
+        $('cornerWhole').onclick=done;
+        $('cornerAccept').onclick=async()=>{
+          $('cornerAccept').disabled=true;
+          const original=await processed({...page,filter:'original'}).catch(error=>{
+            $('cornerError').textContent=error.message;
+          });
+          try{
+            if(!original)return;
+            const result=await warp(original,points.map(({x,y})=>({x:x*original.width/w,y:y*original.height/h})));
+            try{signal.throwIfAborted();page.src=dataURL(result);page.cropped=true;}
+            finally{result.width=result.height=1;}
+            done();
+          }catch(error){$('cornerError').textContent=error.message;}
+          finally{
+            if(original)original.width=original.height=1;
+            $('cornerAccept').disabled=false;
+          }
+        };
+      }).finally(()=>{modal.oncancel=null;});
+    }finally{photo.width=photo.height=1;}
+  }
+  for(const page of uncertain){checkConversion();await review(page);}
 }
